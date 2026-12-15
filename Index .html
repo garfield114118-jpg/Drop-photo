@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>DropBeam</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#07070a">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;600;700&family=IBM+Plex+Sans+Thai:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+<header>
+  <div><h1>DropBeam</h1><div class="mut" id="st">กำลังเชื่อมต่อ</div></div>
+  <form id="rf" class="row" style="margin:0"><input id="rc" inputmode="numeric" maxlength="4" placeholder="รหัสห้อง 4 หลัก" aria-label="รหัสห้อง"><button class="b">เข้าห้อง</button><button class="b" id="lo" type="button">ออกจากระบบ</button></form>
+</header>
+<nav id="nav"><button data-go="home">หน้าหลัก</button><button data-go="send">ส่งตรง</button><button data-go="up">อัปโหลด</button><button data-go="lib">คลังของฉัน</button></nav>
+<section data-s="send" hidden>
+<h2 id="me">—</h2>
+<div class="mut" id="hint"></div>
+<div class="peers" id="peers"></div>
+<div id="tx"></div>
+<h2>ภาพที่ได้รับ</h2>
+<div class="mut">ได้ไฟล์ต้นฉบับ ไม่ผ่านการบีบอัด</div>
+<div class="gal" id="gal"></div>
+</section>
+<section data-s="home" hidden>
+<h2 id="hello">สวัสดี</h2>
+<div class="box pad"><b>พื้นที่คลาวด์</b><div class="mut" id="sused"></div><div class="bar"><b id="sbar"></b></div></div>
+<div class="tiles">
+<button class="box tl" data-go="send"><b>ส่งตรง</b><span>ส่งภาพหาเครื่องใกล้ๆ แบบแอร์ดรอป</span></button>
+<button class="box tl" data-go="up"><b>อัปโหลดขึ้นคลาวด์</b><span>เก็บภาพต้นฉบับไว้โหลดได้ทุกเครื่อง</span></button>
+<button class="box tl" data-go="lib"><b>คลังของฉัน</b><span>ดูและดาวน์โหลดไฟล์ที่เก็บไว้</span></button>
+</div>
+<h2>อัปโหลดล่าสุด</h2><div class="gal" id="recent"></div>
+</section>
+<section data-s="up" hidden>
+<h2>อัปโหลดขึ้นคลาวด์</h2><div class="mut">เก็บไฟล์ต้นฉบับ ไม่บีบอัด ไฟล์ละไม่เกิน 300 MB</div>
+<div id="dz" class="box dz"><b>ลากไฟล์มาวาง หรือแตะเพื่อเลือก</b><span class="mut">รูป วิดีโอ หรือไฟล์อะไรก็ได้</span></div>
+<div id="uq"></div>
+</section>
+<section data-s="lib" hidden>
+<h2>คลังของฉัน</h2>
+<input id="q" placeholder="ค้นหาชื่อไฟล์" style="width:100%">
+<div class="mut" id="empty" hidden>ยังไม่มีไฟล์ ไปที่หน้าอัปโหลดได้เลย</div>
+<div class="gal" id="lib"></div>
+</section>
+<input type="file" id="ui" multiple hidden>
+</main>
+<section id="auth" hidden><form class="au box" id="af">
+<h1>DropBeam</h1><div class="mut">ส่งภาพต้นฉบับข้ามอุปกรณ์ ตรงถึงกัน ไม่บีบอัด</div>
+<div class="row"><button type="button" class="b p" data-m="login">เข้าสู่ระบบ</button><button type="button" class="b" data-m="register">สมัครสมาชิก</button></div>
+<input id="un" placeholder="ชื่อผู้ใช้ (a-z 0-9 _)" autocomplete="username" required minlength="3" maxlength="16">
+<input id="pw" type="password" placeholder="รหัสผ่าน (6 ตัวขึ้นไป)" autocomplete="current-password" required minlength="6">
+<div class="er" id="er"></div><button class="b p" id="go">เข้าสู่ระบบ</button></form></section>
+<input type="file" id="fi" multiple hidden>
+<script>
+const $=s=>document.querySelector(s),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const CHUNK=16384,HIGH=1<<20,fmt=n=>n>=1e6?(n/1e6).toFixed(1)+' MB':Math.ceil(n/1e3)+' KB';
+const room=new URLSearchParams(location.search).get('room')||'';
+let ws,me,target,wl,peers=new Map(),conns=new Map();
+const sig=(to,type,data)=>ws.send(JSON.stringify({to,type,data}));
+
+function connect(){
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/?room='+room+'&dev='+dev);
+  ws.onmessage=async e=>{const m=JSON.parse(e.data);
+    if(m.type==='hello'){me=m;peers=new Map(m.peers.map(p=>[p.id,p]));$('#st').textContent='ออนไลน์';render()}
+    else if(m.type==='join'){peers.set(m.peer.id,m.peer);render()}
+    else if(m.type==='leave'){peers.delete(m.id);conns.get(m.id)?.pc.close();conns.delete(m.id);render()}
+    else if(m.type==='offer'){const c=getConn(m.from,false);await setRemote(c,m.data);const a=await c.pc.createAnswer();await c.pc.setLocalDescription(a);sig(m.from,'answer',c.pc.localDescription)}
+    else if(m.type==='answer'){const c=conns.get(m.from);if(c)await setRemote(c,m.data)}
+    else if(m.type==='ice'){const c=conns.get(m.from);if(!c)return;c.pc.remoteDescription?c.pc.addIceCandidate(m.data).catch(()=>{}):c.q.push(m.data)}
+  };
+  ws.onclose=()=>{$('#st').textContent='หลุดการเชื่อมต่อ กำลังต่อใหม่';setTimeout(boot,2000)};
+}
+async function setRemote(c,d){await c.pc.setRemoteDescription(d);for(const x of c.q.splice(0))await c.pc.addIceCandidate(x).catch(()=>{})}
+
+function getConn(id,init){
+  let c=conns.get(id);if(c&&!['failed','closed'].includes(c.pc.connectionState))return c;
+  const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+  c={pc,q:[],dc:null,rx:null,wait:{},offered:false,ready:null};
+  pc.onicecandidate=e=>e.candidate&&sig(id,'ice',e.candidate);
+  if(init)setupDC(c,pc.createDataChannel('files'));else pc.ondatachannel=e=>setupDC(c,e.channel);
+  conns.set(id,c);return c;
+}
+function setupDC(c,dc){dc.binaryType='arraybuffer';dc.bufferedAmountLowThreshold=HIGH/2;c.dc=dc;
+  c.ready=new Promise(r=>dc.addEventListener('open',r));dc.onmessage=e=>onData(c,e.data)}
+
+function render(){
+  $('#me').textContent='คุณคือ '+me.name+(room?' · ห้อง '+room:' · เครือข่ายเดียวกัน');
+  $('#hint').textContent=peers.size?'แตะเครื่องที่จะส่งภาพไปหา':'เปิดเว็บนี้ในอีกเครื่อง โดยใช้ไวไฟเดียวกัน หรือใส่รหัสห้องเดียวกัน';
+  $('#peers').replaceChildren(...[...peers.values()].map(p=>{
+    const b=document.createElement('button');b.className='peer';b.innerHTML='<i></i><span></span>';
+    b.querySelector('i').textContent=p.name[0].toUpperCase();b.querySelector('span').textContent=p.name+' · '+p.device;
+    b.onclick=()=>{target=p.id;$('#fi').click()};return b}));
+}
+$('#fi').onchange=e=>{const f=[...e.target.files];e.target.value='';if(f.length&&target)sendFiles(target,f)};
+$('#rf').onsubmit=e=>{e.preventDefault();const c=$('#rc').value.replace(/\D/g,'');location.search=c?'?room='+c:''};
+
+function card(title){const d=document.createElement('div');d.className='tx';d.innerHTML='<b></b><div class="mut st"></div><div class="bar"><b></b></div><div class="row act"></div>';d.firstChild.textContent=title;$('#tx').prepend(d);return d}
+const setCard=(d,t,pct)=>{d.querySelector('.st').textContent=t;if(pct!=null)d.querySelector('.bar b').style.width=pct+'%'};
+function prog(d,done,total,t0){const s=(performance.now()-t0)/1000||1;setCard(d,`${Math.round(done/total*100)}% · ${fmt(done)} จาก ${fmt(total)} · ${(done/s/1e6).toFixed(1)} MB/s`,done/total*100)}
+async function wake(on){try{if(on)wl=await navigator.wakeLock.request('screen');else{await wl?.release();wl=null}}catch{}}
+
+async function sendFiles(id,files){
+  const name=peers.get(id)?.name||'',k=card('ส่งถึง '+name);setCard(k,'กำลังเชื่อมต่อ',0);
+  const c=getConn(id,true);
+  if(c.dc.readyState!=='open'){
+    if(!c.offered){c.offered=true;const o=await c.pc.createOffer();await c.pc.setLocalDescription(o);sig(id,'offer',c.pc.localDescription)}
+    await Promise.race([c.ready,sleep(15000)]);
+  }
+  if(c.dc.readyState!=='open')return setCard(k,'เชื่อมต่อไม่ได้ ลองใช้ไวไฟเดียวกัน',0);
+  const bid=Math.random().toString(36).slice(2,8),total=files.reduce((a,f)=>a+f.size,0);
+  c.dc.send(JSON.stringify({t:'offer',bid,from:me.name+' · '+me.device,files:files.map(f=>({name:f.name,size:f.size,type:f.type}))}));
+  setCard(k,'รอปลายทางกดรับ',0);
+  if(!await new Promise(r=>c.wait[bid]=r))return setCard(k,'ปลายทางปฏิเสธ',0);
+  await wake(true);let sent=0;const t0=performance.now();
+  for(let i=0;i<files.length;i++){
+    c.dc.send(JSON.stringify({t:'file',i}));
+    for(let o=0;o<files[i].size;o+=1<<20){
+      const buf=await files[i].slice(o,o+(1<<20)).arrayBuffer();
+      for(let p=0;p<buf.byteLength;p+=CHUNK){
+        if(c.dc.bufferedAmount>HIGH)await new Promise(r=>c.dc.addEventListener('bufferedamountlow',r,{once:true}));
+        c.dc.send(buf.slice(p,p+CHUNK));
+      }
+      sent+=buf.byteLength;prog(k,sent,total,t0);
+    }
+    c.dc.send(JSON.stringify({t:'end',i}));
+  }
+  setCard(k,`ส่งครบแล้ว ${fmt(total)}`,100);wake(false);
+}
+
+function onData(c,d){
+  if(typeof d!=='string'){const r=c.rx;if(!r)return;r.parts.push(d);r.done+=d.byteLength;prog(r.card,r.done,r.total,r.t0);return}
+  const m=JSON.parse(d);
+  if(m.t==='offer'){
+    const total=m.files.reduce((a,f)=>a+f.size,0),k=card(`${m.from} ส่ง ${m.files.length} ไฟล์ (${fmt(total)})`),row=k.querySelector('.act');
+    setCard(k,m.files.map(f=>f.name).join(', '),0);
+    row.innerHTML='<button class="b p">รับ</button><button class="b">ปฏิเสธ</button>';
+    row.children[0].onclick=()=>{row.remove();c.rx={files:m.files,parts:[],done:0,total,card:k,t0:performance.now()};wake(true);c.dc.send(JSON.stringify({t:'accept',bid:m.bid}))};
+    row.children[1].onclick=()=>{k.remove();c.dc.send(JSON.stringify({t:'decline',bid:m.bid}))};
+  }
+  else if(m.t==='accept'||m.t==='decline')c.wait[m.bid]?.(m.t==='accept');
+  else if(m.t==='file'){c.rx.parts=[]}
+  else if(m.t==='end'){const r=c.rx,f=r.files[m.i];addImg(new File(r.parts,f.name,{type:f.type}));r.parts=[];
+    if(m.i===r.files.length-1){setCard(r.card,'รับครบแล้ว',100);wake(false)}}
+}
+
+function addImg(f){
+  const u=URL.createObjectURL(f),d=document.createElement('div');
+  d.innerHTML='<img alt=""><div class="mut"></div><div class="row"><button class="b p">บันทึก</button></div>';
+  const im=d.querySelector('img'),inf=d.querySelector('.mut');im.src=u;inf.textContent=`${f.name} · ${fmt(f.size)}`;
+  im.onload=()=>inf.textContent=`${f.name} · ${im.naturalWidth}×${im.naturalHeight} · ${fmt(f.size)}`;
+  im.onerror=()=>im.remove();
+  d.querySelector('button').onclick=async()=>{
+    if(navigator.canShare?.({files:[f]})){try{await navigator.share({files:[f]});return}catch(e){if(e.name==='AbortError')return}}
+    const a=document.createElement('a');a.href=u;a.download=f.name;a.click()};
+  $('#gal').prepend(d);
+}
+const ua=navigator.userAgent,dev=/iPhone/.test(ua)?'iPhone':(/iPad/.test(ua)||(navigator.maxTouchPoints>1&&/Mac/.test(navigator.platform)))?'iPad':/Android/.test(ua)?'Android':/Mac/.test(navigator.platform)?'Mac':/Win/.test(navigator.platform)?'PC':'Device';
+let mode='login';
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{mode=b.dataset.m;document.querySelectorAll('[data-m]').forEach(x=>x.classList.toggle('p',x===b));$('#go').textContent=b.textContent;$('#pw').autocomplete=mode==='login'?'current-password':'new-password';$('#er').textContent=''});
+$('#af').onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/'+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:$('#un').value,password:$('#pw').value})});const j=await r.json().catch(()=>({}));if(r.ok){$('#pw').value='';boot()}else $('#er').textContent=j.error||'เกิดข้อผิดพลาด'};
+$('#lo').onclick=async()=>{await fetch('/api/logout',{method:'POST'});ws.onclose=null;ws.close();peers.clear();conns.forEach(c=>c.pc.close());conns.clear();$('#peers').replaceChildren();boot()};
+let page='home',user='',files=[];
+function go(p){page=p;document.body.dataset.page=p;document.querySelectorAll('[data-s]').forEach(s=>s.hidden=s.dataset.s!==p);
+  document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.go===p));if(p==='home'||p==='lib')loadFiles()}
+document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));
+async function boot(){const r=await fetch('/api/me');$('#auth').hidden=r.ok;
+  if(r.ok){user=(await r.json()).user;connect();go(page)}else $('#st').textContent='ยังไม่ได้เข้าสู่ระบบ'}
+async function loadFiles(){const r=await fetch('/api/files');if(!r.ok)return;const j=await r.json();files=j.files;
+  $('#sbar').style.width=Math.min(100,j.used/j.quota*100)+'%';$('#sused').textContent=`ใช้ไป ${fmt(j.used)} จาก ${fmt(j.quota)}`;
+  $('#hello').textContent='สวัสดี '+user;renderLib();$('#recent').replaceChildren(...files.slice(0,6).map(f=>tile(f,0)))}
+function tile(f,full){
+  const d=document.createElement('div'),im=/^image\/(jpeg|png|gif|webp|avif|heic|heif)$/.test(f.type);
+  d.innerHTML=(im?'<img loading="lazy" alt="">':'<div class="ext"></div>')+'<div class="mut"></div>'+(full?'<div class="row"><a class="b p">ดาวน์โหลด</a><button class="b">ลบ</button></div>':'');
+  if(im)d.querySelector('img').src='/api/files/'+f.id;else d.querySelector('.ext').textContent=(f.name.split('.').pop()||'file').slice(0,5);
+  d.querySelector('.mut').textContent=f.name+' · '+fmt(f.size);
+  if(full){const a=d.querySelector('a');a.href='/api/files/'+f.id+'?dl=1';a.download=f.name;
+    d.querySelector('button').onclick=async()=>{if(!confirm('ลบ '+f.name+' ?'))return;await fetch('/api/files/'+f.id,{method:'DELETE'});loadFiles()}}
+  return d}
+function renderLib(){const q=$('#q').value.toLowerCase(),l=files.filter(f=>f.name.toLowerCase().includes(q));
+  $('#lib').replaceChildren(...l.map(f=>tile(f,1)));$('#empty').hidden=!!l.length}
+$('#q').oninput=renderLib;
+const dz=$('#dz'),ui=$('#ui');
+dz.onclick=()=>ui.click();
+dz.ondragover=e=>{e.preventDefault();dz.classList.add('on')};dz.ondragleave=()=>dz.classList.remove('on');
+dz.ondrop=e=>{e.preventDefault();dz.classList.remove('on');upload([...e.dataTransfer.files])};
+ui.onchange=e=>{upload([...e.target.files]);e.target.value=''};
+async function upload(list){
+  for(const f of list){
+    const k=card('อัปโหลด '+f.name);$('#uq').prepend(k);setCard(k,'กำลังอัปโหลด',0);
+    await new Promise(res=>{const x=new XMLHttpRequest(),t0=performance.now();
+      x.open('PUT','/api/files?name='+encodeURIComponent(f.name)+'&type='+encodeURIComponent(f.type));
+      x.upload.onprogress=e=>e.lengthComputable&&prog(k,e.loaded,e.total,t0);
+      x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch{}const ok=x.status===200;setCard(k,ok?'อัปโหลดสำเร็จ '+fmt(f.size):(j.error||'เกิดข้อผิดพลาด'),ok?100:0);res()};
+      x.onerror=()=>{setCard(k,'เครือข่ายหลุด',0);res()};x.send(f)})}
+  loadFiles()}
+boot();
+</script>
+</body>
+</html>
